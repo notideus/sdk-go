@@ -104,16 +104,18 @@ Top-level payload fields fill matching template variables; `{{email}}` and `{{ev
 
 ```go
 client.Contacts.Create(ctx, notideus.CreateContactParams{
-	Email: "jane@example.com", Properties: map[string]string{…}, TopicIDs: []string{…},
+	Email: "jane@example.com", Properties: map[string]string{…},
+	ListIDs: []string{…}, TopicIDs: []string{…},
 })
 client.Contacts.Get(ctx, "jane@example.com")
 client.Contacts.Update(ctx, "jane@example.com", notideus.UpdateContactParams{
 	Properties: map[string]string{"plan": "pro"},
+	ListIDs:    &[]string{listID}, // replaces the lists; &[]string{} removes them all; nil keeps them
 })
 client.Contacts.Delete(ctx, "jane@example.com")
 client.Contacts.Unsubscribe(ctx, "jane@example.com")
 client.Contacts.Resubscribe(ctx, "jane@example.com")
-client.Contacts.Bulk(ctx, []notideus.BulkContactInput{{Email: "…"}, …}) // up to 1000
+client.Contacts.Bulk(ctx, []notideus.BulkContactInput{{Email: "…", ListIDs: []string{listID}}, …}) // up to 1000; list_ids only adds
 
 page, err := client.Contacts.List(ctx, notideus.ListContactsParams{
 	Limit: notideus.Ptr(100), Status: notideus.Ptr("subscribed"),
@@ -125,6 +127,88 @@ if page.NextCursor != nil {
 	_ = next
 }
 ```
+
+### Lists
+
+Contacts you group by hand. Scopes: `contacts:read` / `contacts:write`.
+
+```go
+list, err := client.Lists.Create(ctx, notideus.ListParams{Name: "Beta testers"}) // 409 list_exists if taken
+lists, err := client.Lists.List(ctx)                                             // all lists, with contact_count
+client.Lists.Get(ctx, list.ID)
+client.Lists.Update(ctx, list.ID, notideus.ListParams{Name: "Beta"})
+client.Lists.Delete(ctx, list.ID) // contacts are kept
+
+// Add existing contacts by address (up to 1000); results come per address.
+results, err := client.Lists.AddContacts(ctx, list.ID, []string{"jane@example.com", "john@example.com"})
+client.Lists.RemoveContact(ctx, list.ID, "jane@example.com")
+page, err := client.Lists.ListContacts(ctx, list.ID, notideus.ListMembersParams{Status: notideus.Ptr("subscribed")})
+```
+
+### Segments
+
+Audiences defined by rules, evaluated live each time they are read or a
+broadcast goes out. Scopes: `contacts:read` / `contacts:write`.
+
+```go
+seg, err := client.Segments.Create(ctx, notideus.SegmentParams{
+	Name:  "Pro customers in France",
+	Match: notideus.SegmentMatchAll, // or SegmentMatchAny; default all
+	Conditions: []notideus.SegmentCondition{
+		{Field: "properties.plan", Operator: notideus.OpEquals, Value: "pro"},
+		{Field: "properties.country", Operator: notideus.OpEquals, Value: "FR"},
+		{Field: "lists", Operator: notideus.OpNotContains, Value: list.ID},
+	},
+})
+seg, err = client.Segments.Get(ctx, seg.ID) // *seg.ContactCount, *seg.SubscribedCount counted now
+page, err := client.Segments.ListContacts(ctx, seg.ID, notideus.PageParams{Limit: notideus.Ptr(100)})
+client.Segments.Update(ctx, seg.ID, params) // replaces the whole definition
+client.Segments.Delete(ctx, seg.ID)        // also removed from broadcasts not sent yet
+```
+
+Fields: `email`, `status`, `created_at`, `lists`, `topics`, `properties.<key>`.
+Operators: `OpEquals`, `OpNotEquals`, `OpContains`, `OpNotContains`,
+`OpExists`, `OpNotExists`, `OpGreaterThan`, `OpGreaterOrEqual`, `OpLessThan`,
+`OpLessOrEqual` — see the API reference for which field takes which. An
+invalid definition fails with 400 `invalid_segment`; `NotideusError.Fields`
+names the faulty part.
+
+### Broadcasts
+
+Campaigns to any mix of lists, segments and topics; each subscribed contact
+gets it once. Scopes: `broadcasts:read` (list, get, stats),
+`broadcasts:write` (drafts) and `broadcasts:send` (send, schedule,
+unschedule, cancel, test, and any change to a scheduled broadcast).
+
+```go
+b, err := client.Broadcasts.Create(ctx, notideus.CreateBroadcastParams{
+	Name:       "December newsletter",
+	Subject:    "What's new in December",
+	From:       "Acme <news@acme.com>",
+	HTML:       `<p>Hello {{first_name}}</p><a href="{{unsubscribe_url}}">Unsubscribe</a>`,
+	ListIDs:    []string{list.ID},
+	SegmentIDs: []string{seg.ID},
+})
+client.Broadcasts.Test(ctx, b.ID, "me@acme.com")         // up to 5 addresses, "[Test]" subject
+client.Broadcasts.Update(ctx, b.ID, notideus.UpdateBroadcastParams{
+	Subject:      notideus.Ptr("What's new this December"),
+	ClearReplyTo: true, // sends null
+})
+b, err = client.Broadcasts.Send(ctx, b.ID) // 202; b.Status == "sending"
+// or: client.Broadcasts.Schedule(ctx, b.ID, time.Now().Add(24*time.Hour))
+//     client.Broadcasts.Unschedule(ctx, b.ID) / Cancel(ctx, b.ID)
+
+stats, err := client.Broadcasts.Stats(ctx, b.ID) // delivered, opens, clicks, rates, links, daily
+page, err := client.Broadcasts.List(ctx, notideus.ListBroadcastsParams{Status: notideus.Ptr("sent")})
+```
+
+`{{<property>}}` inserts a contact property and `{{unsubscribe_url}}` the
+recipient's unsubscribe link, which every broadcast must contain. Before a
+broadcast leaves (send, schedule, a scheduled create or an edit of a
+scheduled broadcast) the API checks it and fails with 422
+`broadcast_not_ready`, listing the problems in `NotideusError.Issues`
+(`no_audience`, `sender_domain_unverified`, `content_empty`,
+`missing_unsubscribe_link`, `template_deleted`).
 
 ### Webhooks
 
@@ -186,6 +270,8 @@ if errors.As(err, &ne) {
 	}
 	_ = ne.Status // HTTP status; 0 for transport failures (code "network_error")
 	_ = ne.Reason // optional admin note on account_suspended
+	_ = ne.Fields // request field → code on validation errors, e.g. invalid_segment
+	_ = ne.Issues // what blocks a broadcast on broadcast_not_ready
 }
 ```
 

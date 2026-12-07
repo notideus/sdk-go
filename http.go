@@ -156,13 +156,17 @@ func contentDispositionFilename(v string) string {
 func envelopeError(payload []byte, status int, h http.Header) *NotideusError {
 	var parsed struct {
 		Error *struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-			Reason  string `json:"reason"`
+			Code    string            `json:"code"`
+			Message string            `json:"message"`
+			Reason  string            `json:"reason"`
+			Fields  map[string]string `json:"fields"`
+			Issues  []string          `json:"issues"`
 		} `json:"error"`
 	}
 	code, message := "unknown_error", fmt.Sprintf("HTTP %d", status)
 	var reason string
+	var fields map[string]string
+	var issues []string
 	if json.Unmarshal(payload, &parsed) == nil && parsed.Error != nil {
 		if parsed.Error.Code != "" {
 			code = parsed.Error.Code
@@ -171,8 +175,9 @@ func envelopeError(payload []byte, status int, h http.Header) *NotideusError {
 			message = parsed.Error.Message
 		}
 		reason = parsed.Error.Reason
+		fields, issues = parsed.Error.Fields, parsed.Error.Issues
 	}
-	e := &NotideusError{Code: code, Message: message, Status: status, Reason: reason}
+	e := &NotideusError{Code: code, Message: message, Status: status, Reason: reason, Fields: fields, Issues: issues}
 	if ra := h.Get("Retry-After"); ra != "" {
 		if n, err := strconv.Atoi(ra); err == nil {
 			e.RetryAfter = n
