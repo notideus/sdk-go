@@ -19,6 +19,9 @@ type Client struct {
 	Emails      *EmailsService
 	Events      *EventsService
 	Contacts    *ContactsService
+	Lists       *ListsService
+	Segments    *SegmentsService
+	Broadcasts  *BroadcastsService
 	Webhooks    *WebhooksService
 	Inbound     *InboundService
 	Unsubscribe *UnsubscribeService
@@ -55,6 +58,9 @@ func New(apiKey string, opts ...Option) *Client {
 	c.Emails = &EmailsService{client: c}
 	c.Events = &EventsService{client: c}
 	c.Contacts = &ContactsService{client: c}
+	c.Lists = &ListsService{client: c}
+	c.Segments = &SegmentsService{client: c}
+	c.Broadcasts = &BroadcastsService{client: c}
 	c.Webhooks = &WebhooksService{client: c, Deliveries: &WebhookDeliveriesService{client: c}}
 	c.Inbound = &InboundService{
 		client:   c,

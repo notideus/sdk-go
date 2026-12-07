@@ -13,6 +13,7 @@ type Contact struct {
 	Email              string            `json:"email"`
 	Status             string            `json:"status"`
 	Properties         map[string]string `json:"properties"`
+	ListIDs            []string          `json:"list_ids"`
 	SubscribedTopicIDs []string          `json:"subscribed_topic_ids"`
 	CreatedAt          string            `json:"created_at"`
 	UpdatedAt          string            `json:"updated_at"`
@@ -32,24 +33,32 @@ type ContactsPage struct {
 	NextCursor *string   `json:"next_cursor"`
 }
 
-// CreateContactParams is the POST /v1/contacts payload.
+// CreateContactParams is the POST /v1/contacts payload. ListIDs adds the
+// contact to those lists (400 list_not_found for another team's list).
 type CreateContactParams struct {
 	Email      string            `json:"email"`
 	Properties map[string]string `json:"properties,omitempty"`
+	ListIDs    []string          `json:"list_ids,omitempty"`
 	TopicIDs   []string          `json:"topic_ids,omitempty"`
 }
 
 // UpdateContactParams is the PATCH /v1/contacts/:email payload. Properties
 // replaces the existing map; TopicIDs, when present, replaces subscriptions.
+// ListIDs, when non-nil, replaces the contact's lists: point it at an empty
+// slice to take the contact out of every list.
 type UpdateContactParams struct {
 	Properties map[string]string `json:"properties,omitempty"`
+	ListIDs    *[]string         `json:"list_ids,omitempty"`
 	TopicIDs   []string          `json:"topic_ids,omitempty"`
 }
 
 // BulkContactInput is one upsert item for Bulk (up to 1000 per call).
+// ListIDs only adds memberships: a bulk upsert never removes a contact from
+// a list.
 type BulkContactInput struct {
 	Email      string            `json:"email"`
 	Properties map[string]string `json:"properties,omitempty"`
+	ListIDs    []string          `json:"list_ids,omitempty"`
 }
 
 // ContactsService manages contacts: list, create, get, update, delete, bulk

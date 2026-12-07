@@ -10,6 +10,14 @@ type NotideusError struct {
 	Status     int    // HTTP status; 0 for transport failures
 	RetryAfter int    // seconds from the Retry-After header; 0 when absent
 	Reason     string // admin-provided note, present on account_suspended errors; empty otherwise
+	// Fields maps request fields to a stable code ("required", "invalid",
+	// …) on validation errors, e.g. {"conditions[0].operator": "invalid"}
+	// on invalid_segment. Nil when absent.
+	Fields map[string]string
+	// Issues lists what keeps a broadcast from leaving on
+	// broadcast_not_ready ("no_audience", "missing_unsubscribe_link", …).
+	// Nil when absent.
+	Issues []string
 }
 
 func (e *NotideusError) Error() string {
