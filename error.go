@@ -18,6 +18,12 @@ type NotideusError struct {
 	// broadcast_not_ready ("no_audience", "missing_unsubscribe_link", …).
 	// Nil when absent.
 	Issues []string
+	// Filename and Index name the rejected file of an attachment error
+	// (blocked_type, empty, invalid_filename, invalid_content, too_large):
+	// its filename and its 0-based position in SendEmailParams.Attachments.
+	// Empty and nil when the error names no file.
+	Filename string
+	Index    *int
 }
 
 func (e *NotideusError) Error() string {

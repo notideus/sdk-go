@@ -1,6 +1,9 @@
 package notideus
 
-import "context"
+import (
+	"context"
+	"encoding/base64"
+)
 
 // SendEmailParams is the single-send (and batch item) payload. Field-for-
 // field parity with POST /v1/emails in notideus-api/docs/public-api.md.
@@ -17,9 +20,30 @@ type SendEmailParams struct {
 	Tags           []string          `json:"tags,omitempty"`
 	Headers        map[string]string `json:"headers,omitempty"`
 	ReplyTo        string            `json:"reply_to,omitempty"`
+	Attachments    []Attachment      `json:"attachments,omitempty"`
 	IdempotencyKey *string           `json:"idempotency_key,omitempty"`
 	TrackOpens     bool              `json:"track_opens,omitempty"`
 	TrackClicks    bool              `json:"track_clicks,omitempty"`
+}
+
+// Attachment is one file attached to a send: at most 10 per email, 10 MiB
+// of decoded bytes in total. Content is the standard (padded) base64 of the
+// file's bytes; use NewAttachment to encode raw bytes. ContentType is
+// optional: when empty the API derives it from the filename extension.
+type Attachment struct {
+	Filename    string `json:"filename"`
+	Content     string `json:"content"`
+	ContentType string `json:"content_type,omitempty"`
+}
+
+// NewAttachment base64-encodes data into an Attachment. Pass an empty
+// contentType to let the API derive it from the filename extension.
+func NewAttachment(filename string, data []byte, contentType string) Attachment {
+	return Attachment{
+		Filename:    filename,
+		Content:     base64.StdEncoding.EncodeToString(data),
+		ContentType: contentType,
+	}
 }
 
 // Email is the stored email row returned by sends.
