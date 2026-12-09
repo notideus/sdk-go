@@ -85,6 +85,27 @@ client.Emails.Send(ctx, notideus.SendEmailParams{
 client.Emails.SendBatch(ctx, []notideus.SendEmailParams{…}) // up to 100
 ```
 
+Attach files with `Attachments` — at most 10 per email, 10 MiB in total.
+`NewAttachment` base64-encodes the bytes; pass `""` as the content type to
+let the API derive it from the filename extension:
+
+```go
+pdf, _ := os.ReadFile("facture.pdf")
+client.Emails.Send(ctx, notideus.SendEmailParams{
+	From: "Acme Inc <noreply@acme.com>", To: []string{"jane@example.com"},
+	Subject: "Your invoice", HTML: "<p>Your invoice is attached.</p>",
+	Attachments: []notideus.Attachment{
+		notideus.NewAttachment("facture.pdf", pdf, "application/pdf"),
+	},
+})
+```
+
+A rejected attachment returns a 400 `*notideus.NotideusError` whose `Code`
+(also in `ne.Fields["attachments"]`) is `too_many`, `too_large`, `empty`,
+`invalid_filename`, `blocked_type` or `invalid_content`. When the error is about
+one file, `ne.Filename` names it and `ne.Index` (an `*int`, nil otherwise) is its
+position in `Attachments`.
+
 ### Automation events
 
 Send a custom event to start every active automation that matches its name. Set exactly one recipient: `Email` or `ContactID`. The `202 Accepted` response confirms asynchronous dispatch, not email delivery.
