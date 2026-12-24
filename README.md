@@ -1,7 +1,7 @@
 # sdk-go
 
-Official Go SDK for the [Notideus](https://notideus.io) email API. MIT
-licensed.
+Official Go SDK for the [Notideus](https://notideus.io) email and WhatsApp API.
+MIT licensed.
 
 Requires Go 1.22+. Zero runtime dependencies — the client is built on
 `net/http` and the params/responses mirror the
@@ -262,6 +262,63 @@ inbox, err := client.Inbound.Messages.List(ctx, notideus.InboundMessageListParam
 mime, filename, contentType, err := client.Inbound.Messages.Raw(ctx, inbox.Data[0].ID)
 ```
 
+### WhatsApp
+
+Messages go one at a time from a WhatsApp number connected to your workspace.
+The key needs `whatsapp:send`, and `whatsapp:read` to open files.
+
+```go
+message, err := client.WhatsApp.Messages.Send(ctx, notideus.SendWhatsAppMessageParams{
+	To: "+33612345678",
+	Template: &notideus.WhatsAppTemplate{
+		Name: "order_shipped", Language: "en",
+		Variables: map[string]string{"order_number": "1042"},
+	},
+	IdempotencyKey: notideus.Ptr("order-1042-shipped"), // sent as the Idempotency-Key header
+})
+message, err = client.WhatsApp.Messages.Get(ctx, message.ID) // message.Status: WhatsAppSent, WhatsAppRead…
+
+// Within 24 hours of the person's last message, one of:
+text := notideus.SendWhatsAppMessageParams{To: to, Text: "Your parcel arrives tomorrow."}
+document := notideus.SendWhatsAppMessageParams{To: to, Document: &notideus.WhatsAppFile{
+	URL: "https://acme.com/1042.pdf", Filename: "Invoice 1042.pdf", Caption: "Your invoice",
+}}
+image := notideus.SendWhatsAppMessageParams{To: to, Image: notideus.NewWhatsAppFile("shoe.png", png, "")}
+voice := notideus.SendWhatsAppMessageParams{To: to, Audio: &notideus.WhatsAppFile{URL: "https://acme.com/hello.ogg", Voice: true}}
+buttons := notideus.SendWhatsAppMessageParams{To: to, Text: "When do you want it?", Buttons: []string{"Today", "Tomorrow"}}
+link := notideus.SendWhatsAppMessageParams{To: to, Text: "Follow your parcel", Link: &notideus.WhatsAppLink{Text: "Open", URL: "https://acme.com/track/1042"}}
+place := notideus.SendWhatsAppMessageParams{To: to, Location: &notideus.WhatsAppLocation{Latitude: 4.05, Longitude: 9.7, Name: "Our shop"}}
+cards := notideus.SendWhatsAppMessageParams{To: to, Contacts: []notideus.WhatsAppContactCard{{Name: "Ada Lovelace", Phones: []string{"+33611111111"}}}}
+```
+
+A message holds one thing to send: a `Template`, a `Text`, a file, a `Location`
+or `Contacts`. Only a template can leave more than 24 hours after the person's
+last message; anything else then fails with 409 `wa_window_closed`. The
+[API reference](https://notideus.io/docs/api-reference/whatsapp-messages) lists
+the fields, the files WhatsApp accepts and the error codes.
+
+`id` in the `whatsapp.message.received` webhook lets you react to what a
+customer sent, or open its file:
+
+```go
+err = client.WhatsApp.Messages.React(ctx, id, "👍") // "" takes the reaction back
+
+data, filename, contentType, err := client.WhatsApp.Messages.File(ctx, id)
+var ne *notideus.NotideusError
+if errors.As(err, &ne) && ne.Code == "wa_media_pending" {
+	// still on its way from WhatsApp: try again in ne.RetryAfter seconds
+}
+```
+
+Send your orders to see what each campaign brings in. `Sale` is nil when the
+buyer is not in your WhatsApp audience, and a `Reference` is recorded only once:
+
+```go
+result, err := client.WhatsApp.Sales.Record(ctx, notideus.RecordWhatsAppSaleParams{
+	To: "+33612345678", Amount: 89.9, Currency: "EUR", Reference: "1042",
+}) // result.Sale, result.Created
+```
+
 ### Hosted unsubscribe (token-based, unauthenticated)
 
 ```go
@@ -293,6 +350,7 @@ if errors.As(err, &ne) {
 	_ = ne.Reason // optional admin note on account_suspended
 	_ = ne.Fields // request field → code on validation errors, e.g. invalid_segment
 	_ = ne.Issues // what blocks a broadcast on broadcast_not_ready
+	_ = ne.Details // anything else, by name: "left", "resets_at"… on wa_allowance_reached
 }
 ```
 
@@ -315,9 +373,10 @@ still returns an error.
 ## Retry behavior
 
 The SDK retries network errors, 5xx and 429 (honoring `Retry-After`) with
-exponential backoff — but only idempotent requests: non-POST calls, and POSTs
-that carry an `idempotency_key` (matching the API's replay semantics, so a
-retried send never double-sends). Set `WithMaxRetries(0)` to disable.
+exponential backoff — but only idempotent requests: non-POST calls, POSTs that
+carry an `IdempotencyKey` (matching the API's replay semantics, so a retried
+send never double-sends), and WhatsApp sales that have a `Reference`. Set
+`WithMaxRetries(0)` to disable. Downloads are never retried.
 
 ## Self-hosting / local development
 

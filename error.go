@@ -1,4 +1,4 @@
-// Package notideus is the official Go SDK for the Notideus email API.
+// Package notideus is the official Go SDK for the Notideus email and WhatsApp API.
 package notideus
 
 // NotideusError is returned for request-level failures: the whole call was
@@ -24,6 +24,10 @@ type NotideusError struct {
 	// Empty and nil when the error names no file.
 	Filename string
 	Index    *int
+	// Details holds anything else the API says about the error, by name:
+	// "left", "included", "needed" and "resets_at" on wa_allowance_reached,
+	// for example. Numbers are float64. Nil when absent.
+	Details map[string]any
 }
 
 func (e *NotideusError) Error() string {
