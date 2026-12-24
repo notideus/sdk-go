@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
+	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -23,10 +25,14 @@ type apiRequest struct {
 	query  url.Values
 	body   any  // struct or map; nil for no body
 	noAuth bool // suppress the Authorization header (public routes on a keyed client)
+
+	idempotencyKey string // sent as the Idempotency-Key header, for endpoints that read it there
+	idempotent     bool   // the API makes this POST safe to repeat in some other way
 }
 
 func (c *Client) do(ctx context.Context, req apiRequest, out any) error {
-	idempotent := req.method != http.MethodPost || hasIdempotencyKey(req.body)
+	idempotent := req.method != http.MethodPost || req.idempotent ||
+		strings.TrimSpace(req.idempotencyKey) != "" || hasIdempotencyKey(req.body)
 
 	var bodyBytes []byte
 	if req.body != nil {
@@ -74,6 +80,9 @@ func (c *Client) attempt(ctx context.Context, req apiRequest, bodyBytes []byte, 
 	if bodyBytes != nil {
 		httpReq.Header.Set("Content-Type", "application/json")
 	}
+	if req.idempotencyKey != "" {
+		httpReq.Header.Set("Idempotency-Key", req.idempotencyKey)
+	}
 	if !req.noAuth && c.apiKey != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
@@ -101,7 +110,7 @@ func (c *Client) attempt(ctx context.Context, req apiRequest, bodyBytes []byte, 
 	return json.Unmarshal(payload, out)
 }
 
-// doBinary downloads a binary endpoint (raw MIME, attachments): it mirrors
+// doBinary downloads a binary endpoint (raw MIME, attachments, WhatsApp files): it mirrors
 // attempt's request building (auth, user-agent, no body) but returns the raw
 // response bytes instead of unmarshaling JSON. On a non-2xx status it runs
 // the same envelope error path as do. There are no retries — callers can
@@ -144,8 +153,12 @@ func (c *Client) doBinary(ctx context.Context, req apiRequest) (data []byte, fil
 var contentDispositionFilenameRe = regexp.MustCompile(`filename="?([^";]+)"?`)
 
 // contentDispositionFilename extracts the filename from a Content-Disposition
-// header value, or "" when absent or unparseable.
+// header value, or "" when absent or unparseable. A name with accents comes
+// percent-encoded in filename*= (RFC 6266), which ParseMediaType decodes.
 func contentDispositionFilename(v string) string {
+	if _, params, err := mime.ParseMediaType(v); err == nil {
+		return params["filename"]
+	}
 	m := contentDispositionFilenameRe.FindStringSubmatch(v)
 	if m == nil {
 		return ""
@@ -183,13 +196,31 @@ func envelopeError(payload []byte, status int, h http.Header) *NotideusError {
 		filename, index = parsed.Error.Filename, parsed.Error.Index
 	}
 	e := &NotideusError{Code: code, Message: message, Status: status, Reason: reason, Fields: fields, Issues: issues,
-		Filename: filename, Index: index}
+		Filename: filename, Index: index, Details: errorDetails(payload)}
 	if ra := h.Get("Retry-After"); ra != "" {
 		if n, err := strconv.Atoi(ra); err == nil {
 			e.RetryAfter = n
 		}
 	}
 	return e
+}
+
+// errorDetails keeps what the envelope says beyond the fields of
+// NotideusError, or nil when it says nothing more.
+func errorDetails(payload []byte) map[string]any {
+	var parsed struct {
+		Error map[string]any `json:"error"`
+	}
+	if json.Unmarshal(payload, &parsed) != nil {
+		return nil
+	}
+	for _, named := range []string{"code", "message", "reason", "fields", "issues", "filename", "index"} {
+		delete(parsed.Error, named)
+	}
+	if len(parsed.Error) == 0 {
+		return nil
+	}
+	return parsed.Error
 }
 
 func hasIdempotencyKey(body any) bool {

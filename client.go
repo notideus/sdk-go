@@ -26,6 +26,7 @@ type Client struct {
 	Inbound     *InboundService
 	Unsubscribe *UnsubscribeService
 	Plans       *PlansService
+	WhatsApp    *WhatsAppService
 }
 
 // Option configures a Client.
@@ -70,6 +71,10 @@ func New(apiKey string, opts ...Option) *Client {
 	}
 	c.Unsubscribe = &UnsubscribeService{client: c}
 	c.Plans = &PlansService{client: c}
+	c.WhatsApp = &WhatsAppService{
+		Messages: &WhatsAppMessagesService{client: c},
+		Sales:    &WhatsAppSalesService{client: c},
+	}
 	return c
 }
 
